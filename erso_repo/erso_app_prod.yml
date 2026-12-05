@@ -1,0 +1,104 @@
+rigger: none
+#  - main
+ 
+variables:
+  functionAppName: "aprdhamerso-func-01"
+  agentPoolName: "Default"
+  environmentName: "aprdhamerso-func-01"
+  workingDirectory: '$(System.DefaultWorkingDirectory)/'
+  pythonVersion: "3.10"
+  system.debug: 'false'
+ 
+stages:
+  - stage: Build
+    displayName: Build stage
+    jobs:
+      - job: BuildJob
+        pool: 
+          vmimage: ubuntu-latest
+        workspace:
+          clean: all
+        steps:
+        - task: UsePythonVersion@0
+          displayName: "Setting Python version to $(pythonVersion) as required by functions"
+          inputs:
+            versionSpec: $(pythonVersion)
+            architecture: 'x64'
+        - powershell: |
+           if (Test-Path "extensions.csproj") {
+             dotnet build extensions.csproj --output ./$(workingDirectory)/bin
+            }
+           pip install --target="./.python_packages/lib/site-packages" -r ./requirements.txt 
+          displayName: 'Build extensions'
+        - task: ArchiveFiles@2
+          displayName: Archive files
+          inputs:
+              rootFolderOrFile: "$(workingDirectory)"
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: "$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip"
+              replaceExistingArchive: true
+        - task: PublishBuildArtifacts@1
+          displayName: 'Publish Artifact: drop'
+          inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip'
+              artifactName: 'drop'
+ 
+  - stage: Deploy
+    displayName: Deploy Function App
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - deployment: DeploymentJob
+        pool: $(agentPoolName)
+        environment: $(environmentName)
+        workspace:
+          clean: all
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(pythonVersion)
+                  displayName: Use Python version
+                - task: AzureFunctionApp@1
+                  displayName: 'Deploy Azure Function App'
+                  inputs:
+                    azureSubscription: 'APRDHAM-SP-SC'
+                    appType: 'functionAppLinux'
+                    appName: '$(functionAppName)'
+                    package: '$(Pipeline.Workspace)/drop/$(Build.BuildId).zip'
+                    runtimeStack: 'PYTHON|3.10'
+                    appSettings:  '-COSMOS_URI "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamcosdbnosql01-url/)" 
+                                  -COSMOS_PRIMARY_KEY "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamcosdbnosql01-key/)" 
+                                  -STORAGE_CONN_STR "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamsa02-conn-str/)"
+                                  -STORAGE_ACCOUNT_KEY "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamsa02-key/)"
+                                  -STORAGE_ACCOUNT_URL "https://aprdhamsa02.blob.core.windows.net/" 
+                                  -SQL_USERNAME "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamsqlserv01-db-username/)"
+                                  -SQL_PASSWORD "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamsqlserv01-db-password/)"
+                                  -SQL_URL "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamsqlserv01-db-url/)"
+                                  -SQL_CONNECTION_STRING "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamsqlDB01-Conn-str/)" 
+                                  -FR_KEY "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamfrmrecognizer01-key)"
+                                  -FR_ENDPOINT "https://aprdhamfrmrecognizer01.cognitiveservices.azure.com/"
+                                  -INPUT_BLOB_CONTAINER "input-tcfunc" 
+                                  -OUTPUT_BLOB_CONTAINER "output-tcfunc" 
+                                  -FLASK_APP_URL_I6 "https://aprdhamintegrationapp01.azurewebsites.net/interface6"
+                                  -CLIENT_ID "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamintegrationaprd01-identity-clientID/)"
+                                  -CLIENT_KEY "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/aprdhamintegrationaprd01-identity-clientID/)"
+                                  -CLIENT_SECRET "@Microsoft.KeyVault(SecretUri=https://aprdhamkv01.vault.azure.net/secrets/Integration-Prd-App-Generated-Client-Secret/)"
+                                  -RG_NAME "A-PRD-HAM-RG"
+                                  -AML_WORKSPACE_NAME "aprdhammlwksp01"
+                                  -SUBSCRIPTION_ID "50402ad3-4de5-4900-8c28-ed7413735798"
+                                  -PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION "python"
+                                  -OCR_ONLINE_ENDPOINT_URL "https://ocr-endpoint-erso-app-prod.uksouth.inference.ml.azure.com/score"
+                                  -OCR_ONLINE_ENDPOINT_KEY "kfuiUwXl26W54tuyeTtEIuzWhwGbePOX"
+                                  -TENANT_ID "75046e30-7443-48c1-89c4-f710fef78b2b"
+                                  -PIQ_ENDPOINT_URL "https://piq-inference-prod.uksouth.inference.ml.azure.com/score"
+                                  -PIQ_ENDPOINT_KEY "Ppo8aY29ahdLWROTzjwGfI6s1QA9ERrZ"
+                                  -PHI3_VISION_ENDPOINT_URL "https://phi3-vision-128k-instruct-prod.uksouth.inference.ml.azure.com/score"
+                                  -PHI3_VISION_ENDPOINT_KEY "2kcQCmet31EO4zNo7mAgPKjOSry0y2rX"
+                                  -YOLO_ENDPOINT_URL "https://corrections-a15-yolo-prod.uksouth.inference.ml.azure.com/score"
+                                  -YOLO_ENDPOINT_KEY "YeAv55NEJlMQ80ABFOc4PdyhkOXMe1S8"
+                                  -PYTHON_THREADPOOL_THREAD_COUNT 6
+                                  -FUNCTIONS_WORKER_PROCESS_COUNT 6'

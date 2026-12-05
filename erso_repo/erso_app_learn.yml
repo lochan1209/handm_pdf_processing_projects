@@ -1,0 +1,102 @@
+trigger:
+  - learn_branch
+ 
+variables:
+  functionAppName: "apphamerso-func-01"
+  agentPoolName: "Default"
+  environmentName: "apphamerso-func-01"
+  workingDirectory: '$(System.DefaultWorkingDirectory)/'
+  pythonVersion: "3.10"
+  system.debug: 'false'
+ 
+stages:
+  - stage: Build
+    displayName: Build stage
+    jobs:
+      - job: BuildJob
+        pool: 
+          vmimage: ubuntu-latest
+        workspace:
+          clean: all
+        steps:
+        - task: UsePythonVersion@0
+          displayName: "Setting Python version to $(pythonVersion) as required by functions"
+          inputs:
+            versionSpec: $(pythonVersion)
+            architecture: 'x64'
+        - powershell: |
+           if (Test-Path "extensions.csproj") {
+             dotnet build extensions.csproj --output ./$(workingDirectory)/bin
+            }
+           pip install --target="./.python_packages/lib/site-packages" -r ./requirements.txt 
+          displayName: 'Build extensions'
+        - task: ArchiveFiles@2
+          displayName: Archive files
+          inputs:
+              rootFolderOrFile: "$(workingDirectory)"
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: "$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip"
+              replaceExistingArchive: true
+        - task: PublishBuildArtifacts@1
+          displayName: 'Publish Artifact: drop'
+          inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip'
+              artifactName: 'drop'
+ 
+  - stage: Deploy
+    displayName: Deploy Function App
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - deployment: DeploymentJob
+        pool: $(agentPoolName)
+        environment: $(environmentName)
+        workspace:
+          clean: all
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: UsePythonVersion@0
+                  inputs:
+                    versionSpec: $(pythonVersion)
+                  displayName: Use Python version
+                - task: AzureFunctionApp@1
+                  displayName: 'Deploy Azure Function App'
+                  inputs:
+                    azureSubscription: 'APPHAM-SP-SC'
+                    appType: 'functionAppLinux'
+                    appName: '$(functionAppName)'
+                    package: '$(Pipeline.Workspace)/drop/$(Build.BuildId).zip'
+                    runtimeStack: 'PYTHON|3.10'
+                    appSettings:  '-COSMOS_URI "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/appcosdbnosql01-url/)"  
+                                  -COSMOS_PRIMARY_KEY "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/appcosdbnosql01-key/)"  
+                                  -STORAGE_CONN_STR "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamsa02-conn-str/)"  
+                                  -STORAGE_ACCOUNT_KEY "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamsa02-key/)"  
+                                  -STORAGE_ACCOUNT_URL "https://apphamsa02.blob.core.windows.net/"  
+                                  -SQL_USERNAME "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamsqlserv01-db-username/8c170993d8f740fbab58a786c1011b15/)%22
+                                  -SQL_PASSWORD "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamsqlserv01-db-password/1cac4729c59f4b6db9f5773fbf1798f2/)%22
+                                  -SQL_URL "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamsqlserv01-db-url/9b47b3b2842a460c80f31f8989934fef/)%22
+                                  -SQL_CONNECTION_STRING "Driver={ODBC Driver 17 for SQL Server};Server=tcp:apphamsqlserv01.database.windows.net,1433;Database=apphamsqlDB01;Uid=hamuserpp;Pwd=GenCatDabSulHapV9D!;Encrypt=yes;TrustServerCertificate=no;Connection Timeout=30;" 
+                                  -FR_KEY "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamfrmrecognizer01-key/)" 
+                                  -FR_ENDPOINT "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamfrmrecognizer01-url/)" 
+                                  -INPUT_BLOB_CONTAINER "input-tcfunc"  
+                                  -OUTPUT_BLOB_CONTAINER "output-tcfunc"  
+                                  -FLASK_APP_URL_I6 "https://apphamintegrationapp01.azurewebsites.net/interface6" 
+                                  -CLIENT_ID "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/apphamintegrationapp01-identity-clientID/)" 
+                                  -CLIENT_SECRET "@Microsoft.KeyVault(SecretUri=https://apphamkv01.vault.azure.net/secrets/Integration-App-Generated-Client-Secret/)" 
+                                  -RG_NAME "A-PP-HAM-RG"
+                                  -AML_WORKSPACE_NAME "apphammlwksp01"
+                                  -SUBSCRIPTION_ID "UPDATE WITH SECRETURI"
+                                  -PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION "python"
+                                  -OCR_ONLINE_ENDPOINT_URL "https://ocr-endpoint-erso-app-learn.uksouth.inference.ml.azure.com/score"
+                                  -OCR_ONLINE_ENDPOINT_KEY "1kzH1nCr8QdaKZRwPRGlnPuu1ZzaD0WO"
+                                  -TENANT_ID "75046e30-7443-48c1-89c4-f710fef78b2b"
+                                  -PIQ_ENDPOINT_URL "https://piq-inference.uksouth.inference.ml.azure.com/score"
+                                  -PIQ_ENDPOINT_KEY "Er5v4pl7261AWFl8TStmgbhztBcitFd7"
+                                  -PHI3_VISION_ENDPOINT_URL "https://phi3-vision-128k-instruct.uksouth.inference.ml.azure.com/score"
+                                  -PHI3_VISION_ENDPOINT_KEY "ELned75DUehygmCm9mtoxerLdXJjdHDG"
+                                  -YOLO_ENDPOINT_URL "https://corrections-a15-yolo.uksouth.inference.ml.azure.com/score"
+                                  -YOLO_ENDPOINT_KEY "IrUpHJsnWpWD7SObKTrvGhBZhLd4fHOZ"'
+ 
