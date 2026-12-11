@@ -1,0 +1,118 @@
+{
+    "files_scan_master_orch": 10,
+    "file_timeout_in_seconds": 10800,
+    "metadata_enabled": "True",
+    "scale-out": {
+        "weekdays": [
+            {
+            "start-time": "00:00:00",
+            "end-time": "05:59:00",
+            "concurrency": 4
+            },
+            {
+                "start-time": "05:59:00",
+                "end-time": "18:00:00",
+                "concurrency": 4
+            },
+            {
+                "start-time": "18:00:00",
+                "end-time": "23:59:00",
+                "concurrency": 4
+            }
+        ],
+        "weekends": [
+            {
+            "start-time": "00:00:00",
+            "end-time": "23:59:00",
+            "concurrency": 2
+            }
+        ]
+    },
+    "file-size-priority-mb": {
+        "is_enabled": "False",
+        "type": "rule",
+        "values": [
+            {
+                "start": 0,
+                "end": 2,
+                "max_files": 5
+            },
+            {
+                "start": 2,
+                "end": 10,
+                "max_files": 4
+            },
+            {
+                "start": 10,
+                "end": 140,
+                "max_files": 1
+            },
+            {
+                "end": 140,
+                "max_files": 2
+            }
+            
+        ]
+    },
+    "document-type-priority": {
+        "is_enabled": "False",
+        "type": "rule",
+        "values": [
+            { 
+                "1": ["Report", "Acceptance"]
+            },
+            { 
+                "2": ["EOMR"]
+            }
+        ]
+ 
+    },
+    "document-subtype-priority": {
+        "is_enabled": "False",
+        "type": "rule",
+        "values": ["EOMR"]
+    },
+    "max_concurrency_document-type": {
+        "is_enabled": "False",
+        "type": "rule",
+        "values":
+            [
+                {
+                    "types": ["Certificate", "Acceptance"],
+                    "max_files": 2
+                },
+                {
+                    "types": ["Report"],
+                    "max_files": 3
+                }
+ 
+            ]
+    },
+    "max_concurrency_document-subtype": {
+        "is_enabled": "False",
+        "type": "rule",
+        "values":
+        [
+            {
+                "types": ["Material Certificate", "Acceptance"],
+                "max_files": 2
+            },
+            {
+                "types": ["End of Manufacturing Report"],
+                "max_files": 1
+            }
+ 
+        ]
+    },
+    
+    "override_rules": {
+        "is_enabled": "False",
+        "type": "rule",
+        "waiting_time_in_hrs": 2
+    },
+    "disable_rules": {
+        "is_enabled": "False",
+        "type": "rule",
+        "start_time": "14:00:01"
+    }     
+}
