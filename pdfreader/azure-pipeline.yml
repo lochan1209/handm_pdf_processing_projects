@@ -1,0 +1,195 @@
+trigger:
+  branches:
+    include:
+      - toProd
+  paths:
+    include:
+      - app1/*
+      - app2/*
+ 
+variables:
+  # Name of the Azure DevOps agent pool for production deployments
+  agentPoolName: 'Default'
+#  demands:
+#- Agent.OS -equals Linux
+  # Use this if self-hosted agent pool is unavailable - switch pool to vmImage: $(vmImageName)
+  vmImageName: 'ubuntu-latest'
+  # Azure service connection
+  azureSubscription: 'PDFReader-Prod-SC'
+  # Resource group name
+  resourceGroupName: 'A-PRD-PDFRDR-RG'
+  # Function App names
+  functionAppName1: 'azprdpdfrdrfunapp01-timer'
+  functionAppName2: 'azprdpdfrdrfunapp02-event'
+ 
+stages:
+- stage: ChangeDetection
+  displayName: 'Detect Repo Changes'
+  # This stage must always run so its output variables are available for downstream stage conditions.
+  condition: always()
+  jobs:
+    - job: DetectChanges
+      displayName: 'Detect Changed Apps'
+      pool:
+        name: $(agentPoolName)
+        demands: 
+          - Agent.OS -equals Linux
+      steps:
+        - checkout: self
+          fetchDepth: "2"
+        - bash: |
+            echo "CI build - checking changed files..."
+            CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD || echo "")
+            echo "Changed files: $CHANGED_FILES"
+ 
+            if [[ "$CHANGED_FILES" =~ app1/ ]]; then
+              echo "##vso[task.setvariable variable=app1Changed;isOutput=true]true"
+            else
+              echo "##vso[task.setvariable variable=app1Changed;isOutput=true]false"
+            fi
+ 
+            if [[ "$CHANGED_FILES" =~ app2/ ]]; then
+              echo "##vso[task.setvariable variable=app2Changed;isOutput=true]true"
+            else
+              echo "##vso[task.setvariable variable=app2Changed;isOutput=true]false"
+            fi
+          name: DetectChangeIndicator
+        - bash: |
+            echo "Attempting to read output variables from previous step:"
+            echo "app1Changed output: $(DetectChangeIndicator.app1Changed)"
+            echo "app2Changed output: $(DetectChangeIndicator.app2Changed)"
+          displayName: 'VerifyOutputVariables'
+ 
+# --- Application 1 Stages ---
+- stage: Build_App1
+  displayName: 'Build App 1'
+  dependsOn: ChangeDetection
+  condition: eq(dependencies.ChangeDetection.outputs['DetectChanges.DetectChangeIndicator.app1Changed'], 'true')
+  jobs:
+  - job: Build
+    displayName: 'Build Function App 1'
+    pool:
+      vmImage: $(vmImageName)
+    steps:
+      - task: UsePythonVersion@0
+        displayName: 'Use Python 3.11'
+        inputs:
+          versionSpec: '3.11'
+      - bash: |
+          python -m pip install --upgrade pip
+          pip install -r app1/requirements.txt --target app1/.python_packages/lib/site-packages
+        displayName: 'Install App 1 Dependencies'
+      - task: ArchiveFiles@2
+        displayName: 'Archive App 1'
+        inputs:
+          rootFolderOrFile: 'app1'
+          includeRootFolder: false
+          archiveType: 'zip'
+          archiveFile: '$(Build.ArtifactStagingDirectory)/app1.zip'
+          replaceExistingArchive: true
+      - bash: |
+          echo "Successfully archived App 1 to $(Build.ArtifactStagingDirectory)/app1.zip"
+          echo "Verifying contents of app1.zip..."
+          unzip -l $(Build.ArtifactStagingDirectory)/app1.zip
+        displayName: 'Log archive path for App 1'
+      - task: PublishPipelineArtifact@1
+        displayName: 'Publish App 1 artifact'
+        inputs:
+          targetPath: '$(Build.ArtifactStagingDirectory)/app1.zip'
+          artifactName: 'app1-package'
+ 
+- stage: Deploy_App1
+  displayName: 'Deploy App 1'
+  # Automatically skips if Build_App1 is skipped due to stage dependency
+  dependsOn: Build_App1
+  jobs:
+  - job: Deploy
+    displayName: 'Deploy Function App 1'
+    pool:
+      name: $(agentPoolName)
+      demands: 
+        - Agent.OS -equals Linux
+    steps:
+      - task: DownloadPipelineArtifact@2
+        displayName: 'Download App 1 Artifact'
+        inputs:
+          artifactName: 'app1-package'
+          targetPath: '$(Pipeline.Workspace)/app1-package'
+      - task: AzureFunctionApp@2
+        displayName: 'Deploy to Function App 1'
+        inputs:
+          azureSubscription: $(azureSubscription)
+          appType: functionAppLinux
+          appName: $(functionAppName1)
+          resourceGroupName: $(resourceGroupName)
+          package: '$(Pipeline.Workspace)/app1-package/app1.zip'
+          runtimeStack: 'PYTHON|3.11'
+          deploymentMethod: 'runFromPackage'
+          appSettings: '-SCM_DO_BUILD_DURING_DEPLOYMENT false'
+ 
+# --- Application 2 Stages ---
+- stage: Build_App2
+  displayName: 'Build App 2'
+  dependsOn: ChangeDetection
+  condition: eq(dependencies.ChangeDetection.outputs['DetectChanges.DetectChangeIndicator.app2Changed'], 'true')
+  jobs:
+  - job: Build
+    displayName: 'Build Function App 2'
+    pool:
+      vmImage: $(vmImageName)
+    steps:
+      - task: UsePythonVersion@0
+        displayName: 'Use Python 3.11'
+        inputs:
+          versionSpec: '3.11'
+      - bash: |
+          python -m pip install --upgrade pip
+          pip install -r app2/requirements.txt --target app2/.python_packages/lib/site-packages
+        displayName: 'Install App 2 Dependencies'
+      - task: ArchiveFiles@2
+        displayName: 'Archive App 2'
+        inputs:
+          rootFolderOrFile: 'app2'
+          includeRootFolder: false
+          archiveType: 'zip'
+          archiveFile: '$(Build.ArtifactStagingDirectory)/app2.zip'
+          replaceExistingArchive: true
+      - bash: |
+          echo "Successfully archived App 2 to $(Build.ArtifactStagingDirectory)/app2.zip"
+          echo "Verifying contents of app2.zip..."
+          unzip -l $(Build.ArtifactStagingDirectory)/app2.zip
+        displayName: 'Log archive path for App 2'
+      - task: PublishPipelineArtifact@1
+        displayName: 'Publish App 2 artifact'
+        inputs:
+          targetPath: '$(Build.ArtifactStagingDirectory)/app2.zip'
+          artifactName: 'app2-package'
+ 
+- stage: Deploy_App2
+  displayName: 'Deploy App 2'
+  # Automatically skips if Build_App2 is skipped due to stage dependency
+  dependsOn: Build_App2
+  jobs:
+  - job: Deploy
+    displayName: 'Deploy Function App 2'
+    pool:
+      name: $(agentPoolName)
+      demands: 
+        - Agent.OS -equals Linux
+    steps:
+      - task: DownloadPipelineArtifact@2
+        displayName: 'Download App 2 Artifact'
+        inputs:
+          artifactName: 'app2-package'
+          targetPath: '$(Pipeline.Workspace)/app2-package'
+      - task: AzureFunctionApp@2
+        displayName: 'Deploy to Function App 2'
+        inputs:
+          azureSubscription: $(azureSubscription)
+          appType: functionAppLinux
+          appName: $(functionAppName2)
+          resourceGroupName: $(resourceGroupName)
+          package: '$(Pipeline.Workspace)/app2-package/app2.zip'
+          runtimeStack: 'PYTHON|3.11'
+          deploymentMethod: 'runFromPackage'
+          appSettings: '-SCM_DO_BUILD_DURING_DEPLOYMENT false'
